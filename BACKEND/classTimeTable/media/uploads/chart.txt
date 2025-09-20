@@ -1,0 +1,213 @@
+import React, { useState, useEffect } from "react";
+import axios from "axios";
+import AdminNavbar from '../components/AdminNavbar';
+
+const API_URL = "http://localhost:8080/api/chat/";
+
+function ChatPage() {
+  const [messages, setMessages] = useState([]);
+  const [newMsg, setNewMsg] = useState("");
+  const [editingMsg, setEditingMsg] = useState(null); // 👈 kwa edit
+
+  const userId = localStorage.getItem("userId");
+  const username = localStorage.getItem("username");
+  const textarea = document.querySelector("textarea");
+	
+  const chatEndRef = useRef(null); // 👈 ref kwa scroll bottom
+  const chatLoaded = useRef(0); // 👈 hifadhi idadi ya messages zilizopakuliwa
+
+  useEffect(() => {
+    loadMessages();
+    const interval = setInterval(loadMessages, 3000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const loadMessages = async () => {
+    try {
+      const res = await axios.get(API_URL);
+      setMessages(res.data);
+
+      // scroll bottom pale tu message mpya inapoongezeka
+      if (chatLoaded.current !== res.data.length) {
+        chatLoaded.current = res.data.length;
+        chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }
+
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const sendMessage = async () => {
+    if (!newMsg.trim()) return;
+
+    const formData = {
+      statement: newMsg,
+      send_by: userId,
+    };
+
+    try {
+      await axios.post(API_URL, formData);
+      setNewMsg("");
+      textarea.style.height = "38px"; // reset to default height
+      loadMessages();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const deleteMessage = async (id) => {
+    if (!window.confirm("Delete this message?")) return;
+
+    try {
+      await axios.delete(`${API_URL}${id}/`);
+      loadMessages();
+    } catch (err) {
+      console.error("Failed to delete", err);
+    }
+  };
+
+  const startEdit = (msg) => {
+    setEditingMsg(msg);
+    setNewMsg(msg.statement);
+  };
+
+  const saveEdit = async () => {
+    if (!editingMsg) return;
+
+    try {
+      await axios.put(`${API_URL}${editingMsg.id}/`, {
+        id: editingMsg.id,
+        statement: "✏️"+newMsg,
+        send_by: editingMsg.send_by,
+        send_by_username: editingMsg.send_by_username,
+        send_at: editingMsg.send_at
+      });
+      setEditingMsg(null);
+      setNewMsg("");
+      textarea.style.height = "38px"; // reset to default height
+      loadMessages();
+    } catch (err) {
+      console.error("Failed to edit", err);
+    }
+  };
+
+  return (
+    <>
+    <AdminNavbar />
+    <div className="container mt-4" style={{ maxWidth: "1200px" }}>
+      <h4>💬 Group Chat</h4>
+      <div
+        style={{
+          border: "1px solid #ccc",
+          borderRadius: "10px",
+          height: "400px",
+          overflowY: "scroll",
+          padding: "10px",
+          backgroundColor: "#f9f9f9",
+        }}
+      >
+        {messages.map((msg) => (
+          <div
+            key={msg.id}
+            style={{
+              textAlign: msg.send_by_username === username ? "right" : "left",
+              marginBottom: "10px",
+              position: "relative",
+            }}
+          >
+            <small style={{ fontWeight: "bold" }}>{msg.send_by_username}</small>
+            <div
+              style={{
+                display: "inline-block",
+                padding: "8px 12px",
+                borderRadius: "12px",
+                background:
+                  msg.send_by_username === username ? "#dcf8c6" : "#fff",
+                boxShadow: "0px 1px 2px rgba(0,0,0,0.2)",
+              }}
+            >
+                <pre style={{margin:0, whiteSpace: "pre-wrap", wordWrap: "break-word",
+                    textAlign:"left",
+                }}>
+                    {msg.statement}
+                </pre>
+              
+            </div>
+            <div>
+              <small>{new Date(msg.send_at).toLocaleString()}</small>
+            </div>
+
+            {/* Show edit/delete only for own messages */}
+            {msg.send_by_username === username && (
+              <div style={{ marginTop: "5px" }}>
+                <button
+                  onClick={() => startEdit(msg)}
+                  className="btn btn-sm btn-warning me-2"
+                >
+                  ✏️ Edit
+                </button>
+                <button
+                  onClick={() => deleteMessage(msg.id)}
+                  className="btn btn-sm btn-danger"
+                >
+                  ❌ Delete
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+	<div ref={chatEndRef} /> {/* 👈 scroll target */}
+      </div>
+
+      <div className="d-flex mt-3">
+  <textarea
+    className="form-control me-2"
+    placeholder="Type message..."
+    value={newMsg}
+    onChange={(e) => {
+      setNewMsg(e.target.value);
+
+      // auto expand height
+      e.target.style.height = "auto";
+      e.target.style.height = e.target.scrollHeight + "px";
+    }}
+
+    onKeyDown={(e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault(); // zuia newline
+      editingMsg ? saveEdit() : sendMessage(); // send or save edit
+    }
+  }}
+    rows={1}   // start with 1 line
+    style={{ resize: "none", overflow: "hidden" }}
+  />
+
+  {editingMsg ? (
+    <>
+      <button className="btn btn-success me-2" onClick={saveEdit}>
+        Save
+      </button>
+      <button
+        className="btn btn-secondary"
+        onClick={() => {
+          setEditingMsg(null);
+          setNewMsg("");
+        }}
+      >
+        Cancel
+      </button>
+    </>
+  ) : (
+    <button className="btn btn-primary" onClick={sendMessage}>
+      Send
+    </button>
+  )}
+</div>
+
+    </div>
+    </>
+  );
+}
+
+export default ChatPage;

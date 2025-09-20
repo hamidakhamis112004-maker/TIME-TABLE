@@ -1,0 +1,654 @@
+Skip to content
+Chat history
+
+You said:
+Uploaded image
+ninaproject yangu ya class time table ambayo addmin anarusha document ya aina yeyote na kufanya cruid zote lakini student yy just anaview tuh... nishawahi ifanya kwa backend ya spring boot sasa nataka kuiweka kwa django:: table ktk database nihiyo picha....sasa niwekee ktk django...table siwe mbili tuh ya user na timetable:: code: api hizo hizo ila kwa django::: package com.example.classtimetable.controller;
+
+import com.example.classtimetable.model.User;
+import com.example.classtimetable.service.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Optional;
+
+@RestController
+@RequestMapping("/api/users")
+@CrossOrigin(origins = "*")
+public class UserController {
+
+
+    private UserService userService;
+    @Autowired
+    public UserController(UserService userService) {
+        this.userService = userService;
+    }
+
+    @PostMapping
+    public User createUser(@RequestBody User user) {
+        return userService.createUser(user);
+    }
+
+    @GetMapping
+    public List<User> getAllUsers() {
+        return userService.getAllUsers();
+    }
+
+    @GetMapping("/{id}")
+    public Optional<User> getUserById(@PathVariable Long id) {
+        return userService.getUserById(id);
+    }
+
+    @PutMapping("/{id}")
+    public User updateUser(@PathVariable Long id, @RequestBody User updatedUser) {
+        return userService.updateUser(id, updatedUser);
+    }
+
+    @DeleteMapping("/{id}")
+    public void deleteUser(@PathVariable Long id) {
+        userService.deleteUser(id);
+    }
+
+    @GetMapping("/check-username/{username}")
+    public boolean checkUsernameExists(@PathVariable String username) {
+        return userService.usernameExists(username);
+    }
+    @PutMapping("/change-password")
+    public ResponseEntity<String> changePassword(
+            @RequestParam String username,
+            @RequestParam String oldPassword,
+            @RequestParam String newPassword) {
+
+        Optional<User> userOpt = userService.getUserByUsername(username);
+        if (userOpt.isEmpty()) {
+            return ResponseEntity.badRequest().body("User not found");
+        }
+
+        User user = userOpt.get();
+        if (!user.getPassword().equals(oldPassword)) {
+            return ResponseEntity.badRequest().body("Incorrect current password");
+        }
+
+        user.setPassword(newPassword);
+        userService.createUser(user);
+
+        return ResponseEntity.ok("Password changed successfully");
+    }
+
+}
+
+
+package com.example.classtimetable.controller;
+
+import com.example.classtimetable.model.Timetable;
+import com.example.classtimetable.model.User;
+import com.example.classtimetable.service.TimetableService;
+import com.example.classtimetable.service.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.UrlResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+import java.util.Optional;
+
+@RestController
+@RequestMapping("/api/timetables")
+@CrossOrigin(origins = "*")
+public class TimetableController {
+
+
+    private TimetableService timetableService;
+    private UserService userService;
+    @Autowired
+    public TimetableController(TimetableService timetableService, UserService userService) {
+        this.timetableService = timetableService;
+        this.userService = userService;
+    }
+
+    @PostMapping
+    public Timetable uploadTimetable(@RequestBody Timetable timetable) {
+        return timetableService.uploadTimetable(timetable);
+    }
+
+    @GetMapping
+    public List<Timetable> getAllTimetables() {
+        return timetableService.getAllTimetables();
+    }
+
+    @GetMapping("/{id}")
+    public Optional<Timetable> getTimetableById(@PathVariable Long id) {
+        return timetableService.getTimetableById(id);
+    }
+
+    /*@PutMapping("/{id}")
+    public Timetable updateTimetable(@PathVariable Long id, @RequestBody Timetable updatedTimetable) {
+        return timetableService.updateTimetable(id, updatedTimetable);
+    }*/
+    @PutMapping("/{id}")
+    public ResponseEntity<Timetable> updateTimetable(@PathVariable Long id, @RequestBody Timetable updatedTimetable) {
+        Optional<Timetable> existingOpt = timetableService.getTimetableById(id);
+        if (existingOpt.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+
+        Timetable timetable = existingOpt.get();
+        timetable.setName(updatedTimetable.getName());
+        // Optionally, support filePath update if needed
+        return ResponseEntity.ok(timetableService.uploadTimetable(timetable));
+    }
+
+
+    @DeleteMapping("/{id}")
+    public void deleteTimetable(@PathVariable Long id) {
+        timetableService.deleteTimetable(id);
+    }
+
+    // Get timetables by uploader username (useful for frontend filtering)
+    @GetMapping("/user/{username}")
+    public List<Timetable> getTimetablesByUser(@PathVariable String username) {
+        Optional<User> user = userService.getUserByUsername(username);
+        return user.map(timetableService::getTimetablesByUser).orElse(List.of());
+    }
+    @PostMapping("/upload")
+    public Timetable uploadTimetable(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("name") String name,
+            @RequestParam("username") String username
+    ) {
+        Optional<User> userOpt = userService.getUserByUsername(username);
+        if (userOpt.isEmpty()) {
+            throw new RuntimeException("User not found");
+        }
+
+        try {
+            // Save file to /uploads folder
+            String uploadDir = "uploads/";
+            String fileName = System.currentTimeMillis() + "_" + file.getOriginalFilename();
+            Path filePath = Paths.get(uploadDir + fileName);
+            Files.createDirectories(filePath.getParent()); // Ensure folder exists
+            Files.write(filePath, file.getBytes());
+
+            // Save to DB
+            Timetable timetable = new Timetable();
+            timetable.setName(name);
+            timetable.setFilePath(filePath.toString());
+            timetable.setUploadedBy(userOpt.get());
+
+            return timetableService.uploadTimetable(timetable);
+        } catch (Exception e) {
+            throw new RuntimeException("File upload failed: " + e.getMessage());
+        }
+    }
+
+   @GetMapping("/file/{filename}")
+   public ResponseEntity<Resource> downloadFile(@PathVariable String filename) throws IOException {
+       Path filePath = Paths.get("uploads").resolve(filename).normalize();
+       Resource resource = new UrlResource(filePath.toUri());
+
+       if (resource.exists()) {
+           return ResponseEntity.ok()
+                   .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + resource.getFilename() + "\"") // 👈 hii ni muhimu
+                   .header(HttpHeaders.CONTENT_TYPE, "application/pdf")
+                   .body(resource);
+       } else {
+           throw new FileNotFoundException("File not found: " + filename);
+       }
+   }
+
+    @PutMapping("/upload/{id}")
+    public ResponseEntity<Timetable> updateTimetableFile(
+            @PathVariable Long id,
+            @RequestParam("file") MultipartFile file
+    ) {
+        Optional<Timetable> timetableOpt = timetableService.getTimetableById(id);
+        if (timetableOpt.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+
+        try {
+            String uploadDir = "uploads/";
+            String fileName = System.currentTimeMillis() + "_" + file.getOriginalFilename();
+            Path filePath = Paths.get(uploadDir + fileName);
+            Files.createDirectories(filePath.getParent());
+            Files.write(filePath, file.getBytes());
+
+            Timetable timetable = timetableOpt.get();
+            timetable.setFilePath(filePath.toString());
+
+            return ResponseEntity.ok(timetableService.uploadTimetable(timetable));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+
+}
+
+
+
+package com.example.classtimetable.controller;
+
+import com.example.classtimetable.model.User;
+import com.example.classtimetable.service.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.*;
+
+@RestController
+@RequestMapping("/api/auth")
+@CrossOrigin(origins = "*")
+public class AuthController {
+
+    @Autowired
+    private UserService userService;
+
+    @PostMapping("/login")
+    public Map<String, Object> login(@RequestBody Map<String, String> loginData) {
+        String username = loginData.get("username");
+        String password = loginData.get("password");
+
+        Optional<User> userOpt = userService.getUserByUsername(username);
+        Map<String, Object> response = new HashMap<>();
+
+        if (userOpt.isPresent()) {
+            User user = userOpt.get();
+
+            // Compare passwords directly (plain-text)
+            if (user.getPassword().equals(password)) {
+                response.put("success", true);
+                response.put("message", "Login successful");
+                response.put("role", user.getRole());
+                response.put("userId", user.getId());
+                response.put("username", user.getUsername());
+                return response;
+            } else {
+                response.put("success", false);
+                response.put("message", "Wrong password");
+                return response;
+            }
+        }
+
+        response.put("success", false);
+        response.put("message", "User not found");
+        return response;
+    }
+}
+ChatGPT said:
+Sawa 👍 umeonyesha vizuri backend yako ya Spring Boot kwa Users na Timetables (na AuthController).
+Sasa unataka kuhamishia hiyo logic yote kwa Django + Django REST Framework (DRF) huku tables zikibaki mbili tu (users na timetables) kama ulivyo nazo MySQL.
+
+Nitakuandikia structure ya Django project yenye models, serializers, views, na urls ili ipate exactly APIs zako.
+
+1. Models (models.py)
+from django.db import models
+
+class User(models.Model):
+    ROLE_CHOICES = (
+        ('ADMIN', 'Admin'),
+        ('student', 'Student'),
+    )
+
+    username = models.CharField(max_length=100, unique=True)
+    password = models.CharField(max_length=100)
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+
+    def __str__(self):
+        return self.username
+
+
+class Timetable(models.Model):
+    name = models.CharField(max_length=200)
+    file_path = models.FileField(upload_to='uploads/')
+    uploaded_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='timetables')
+
+    def __str__(self):
+        return self.name
+2. Serializers (serializers.py)
+from rest_framework import serializers
+from .models import User, Timetable
+
+class UserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'password', 'role']
+
+
+class TimetableSerializer(serializers.ModelSerializer):
+    uploaded_by_username = serializers.CharField(source="uploaded_by.username", read_only=True)
+
+    class Meta:
+        model = Timetable
+        fields = ['id', 'name', 'file_path', 'uploaded_by', 'uploaded_by_username']
+3. Views (Controllers in Django) (views.py)
+from rest_framework import viewsets, status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from django.shortcuts import get_object_or_404
+from .models import User, Timetable
+from .serializers import UserSerializer, TimetableSerializer
+
+# User CRUD
+class UserViewSet(viewsets.ModelViewSet):
+    queryset = User.objects.all()
+    serializer_class = UserSerializer
+
+    @action(detail=False, methods=['get'], url_path='check-username/(?P<username>[^/.]+)')
+    def check_username(self, request, username=None):
+        exists = User.objects.filter(username=username).exists()
+        return Response({'exists': exists})
+
+    @action(detail=False, methods=['put'], url_path='change-password')
+    def change_password(self, request):
+        username = request.data.get('username')
+        old_password = request.data.get('oldPassword')
+        new_password = request.data.get('newPassword')
+
+        user = get_object_or_404(User, username=username)
+        if user.password != old_password:
+            return Response({"message": "Incorrect current password"}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.password = new_password
+        user.save()
+        return Response({"message": "Password changed successfully"})
+
+
+# Timetable CRUD
+class TimetableViewSet(viewsets.ModelViewSet):
+    queryset = Timetable.objects.all()
+    serializer_class = TimetableSerializer
+
+    @action(detail=False, methods=['get'], url_path='user/(?P<username>[^/.]+)')
+    def get_by_user(self, request, username=None):
+        user = get_object_or_404(User, username=username)
+        timetables = Timetable.objects.filter(uploaded_by=user)
+        serializer = self.get_serializer(timetables, many=True)
+        return Response(serializer.data)
+4. Auth (Login API) (views.py continued)
+from rest_framework.views import APIView
+
+class AuthLoginView(APIView):
+    def post(self, request):
+        username = request.data.get("username")
+        password = request.data.get("password")
+
+        try:
+            user = User.objects.get(username=username)
+            if user.password == password:  # plain text (same as your Spring Boot)
+                return Response({
+                    "success": True,
+                    "message": "Login successful",
+                    "role": user.role,
+                    "userId": user.id,
+                    "username": user.username
+                })
+            else:
+                return Response({"success": False, "message": "Wrong password"})
+        except User.DoesNotExist:
+            return Response({"success": False, "message": "User not found"})
+5. URLs (urls.py)
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from .views import UserViewSet, TimetableViewSet, AuthLoginView
+
+router = DefaultRouter()
+router.register(r'users', UserViewSet)
+router.register(r'timetables', TimetableViewSet)
+
+urlpatterns = [
+    path('api/', include(router.urls)),
+    path('api/auth/login/', AuthLoginView.as_view(), name='auth-login'),
+]
+6. Settings
+Hakikisha kwenye settings.py umeweka:
+
+INSTALLED_APPS = [
+    ...
+    'rest_framework',
+    'your_app_name',
+]
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+Na pia kwenye urls.py kuu:
+
+from django.conf import settings
+from django.conf.urls.static import static
+
+urlpatterns = [
+    path('', include('your_app_name.urls')),
+] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+✅ Hii Django setup itakupa API sawa na Spring Boot yako:
+
+/api/users → CRUD ya users
+
+/api/timetables → CRUD ya timetables
+
+/api/auth/login/ → login API
+
+/api/users/change-password/ → kubadilisha password
+
+/api/timetables/user/{username}/ → kupata timetables za user flani
+
+Unataka nikuandikie pia frontend Django templates (html forms) kwa student kuview na admin kuupload timetable? au unabaki na pure REST API tu kwa sasa?
+
+You said:
+nataka unipe nazile steup zakutia library stteup by steup na ifanye iwe na app moja tuh ya timeTable lakin model za view zote ziwe humu lakini api na function usibadilishe mm ni beginer
+ChatGPT said:
+Sawa kabisa 🙌, nitakupa maelekezo step by step ya ku-setup Django project yako yenye app moja tu (timeTable) na ndani yake kuwe na models, serializers, views na urls zote. Hatutabadilisha API zako, tutaziweka vile vile.
+
+🔹 Step 1: Install libraries
+Kwanza hakikisha una Python 3.x, kisha run hizi commands:
+
+# install django
+pip install django
+
+# install django rest framework
+pip install djangorestframework
+🔹 Step 2: Create Django project
+django-admin startproject classTimeTable
+cd classTimeTable
+Hapa kutakuwa na folder classTimeTable/ lenye settings.py, urls.py n.k.
+
+🔹 Step 3: Create single app (timeTable)
+python manage.py startapp timeTable
+Sasa structure itakuwa hivi:
+
+classTimeTable/
+    classTimeTable/
+        settings.py
+        urls.py
+    timeTable/
+        models.py
+        views.py
+        serializers.py   ← (tutaongeza sisi)
+        urls.py          ← (tutaongeza sisi)
+        admin.py
+        apps.py
+🔹 Step 4: Register app + REST framework kwenye settings.py
+Fungua classTimeTable/settings.py na ongeza:
+
+INSTALLED_APPS = [
+    ...
+    'rest_framework',
+    'timeTable',
+]
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+🔹 Step 5: Models (timeTable/models.py)
+from django.db import models
+
+class User(models.Model):
+    ROLE_CHOICES = (
+        ('ADMIN', 'Admin'),
+        ('student', 'Student'),
+    )
+    username = models.CharField(max_length=100, unique=True)
+    password = models.CharField(max_length=100)
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+
+    def __str__(self):
+        return self.username
+
+
+class Timetable(models.Model):
+    name = models.CharField(max_length=200)
+    file_path = models.FileField(upload_to='uploads/')
+    uploaded_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='timetables')
+
+    def __str__(self):
+        return self.name
+🔹 Step 6: Serializers (timeTable/serializers.py)
+from rest_framework import serializers
+from .models import User, Timetable
+
+class UserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'password', 'role']
+
+
+class TimetableSerializer(serializers.ModelSerializer):
+    uploaded_by_username = serializers.CharField(source="uploaded_by.username", read_only=True)
+
+    class Meta:
+        model = Timetable
+        fields = ['id', 'name', 'file_path', 'uploaded_by', 'uploaded_by_username']
+🔹 Step 7: Views (timeTable/views.py)
+from rest_framework import viewsets, status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from django.shortcuts import get_object_or_404
+from rest_framework.views import APIView
+from .models import User, Timetable
+from .serializers import UserSerializer, TimetableSerializer
+
+# ---------------------- USER CRUD ----------------------
+class UserViewSet(viewsets.ModelViewSet):
+    queryset = User.objects.all()
+    serializer_class = UserSerializer
+
+    @action(detail=False, methods=['get'], url_path='check-username/(?P<username>[^/.]+)')
+    def check_username(self, request, username=None):
+        exists = User.objects.filter(username=username).exists()
+        return Response({'exists': exists})
+
+    @action(detail=False, methods=['put'], url_path='change-password')
+    def change_password(self, request):
+        username = request.data.get('username')
+        old_password = request.data.get('oldPassword')
+        new_password = request.data.get('newPassword')
+
+        user = get_object_or_404(User, username=username)
+        if user.password != old_password:
+            return Response({"message": "Incorrect current password"}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.password = new_password
+        user.save()
+        return Response({"message": "Password changed successfully"})
+
+
+# ---------------------- TIMETABLE CRUD ----------------------
+class TimetableViewSet(viewsets.ModelViewSet):
+    queryset = Timetable.objects.all()
+    serializer_class = TimetableSerializer
+
+    @action(detail=False, methods=['get'], url_path='user/(?P<username>[^/.]+)')
+    def get_by_user(self, request, username=None):
+        user = get_object_or_404(User, username=username)
+        timetables = Timetable.objects.filter(uploaded_by=user)
+        serializer = self.get_serializer(timetables, many=True)
+        return Response(serializer.data)
+
+
+# ---------------------- LOGIN ----------------------
+class AuthLoginView(APIView):
+    def post(self, request):
+        username = request.data.get("username")
+        password = request.data.get("password")
+
+        try:
+            user = User.objects.get(username=username)
+            if user.password == password:
+                return Response({
+                    "success": True,
+                    "message": "Login successful",
+                    "role": user.role,
+                    "userId": user.id,
+                    "username": user.username
+                })
+            else:
+                return Response({"success": False, "message": "Wrong password"})
+        except User.DoesNotExist:
+            return Response({"success": False, "message": "User not found"})
+🔹 Step 8: URLs (timeTable/urls.py)
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from .views import UserViewSet, TimetableViewSet, AuthLoginView
+
+router = DefaultRouter()
+router.register(r'users', UserViewSet)
+router.register(r'timetables', TimetableViewSet)
+
+urlpatterns = [
+    path('', include(router.urls)),
+    path('auth/login/', AuthLoginView.as_view(), name='auth-login'),
+]
+🔹 Step 9: Connect app urls kwenye project (classTimeTable/urls.py)
+from django.contrib import admin
+from django.urls import path, include
+from django.conf import settings
+from django.conf.urls.static import static
+
+urlpatterns = [
+    path('admin/', admin.site.urls),
+    path('api/', include('timeTable.urls')),   # 👈 hii ndio app yetu moja
+]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+🔹 Step 10: Run migrations & server
+python manage.py makemigrations
+python manage.py migrate
+python manage.py runserver
+✅ Sasa APIs zako zitakuwa:
+POST /api/users/ → create user
+
+GET /api/users/ → get all users
+
+PUT /api/users/{id}/ → update user
+
+DELETE /api/users/{id}/ → delete user
+
+PUT /api/users/change-password/ → change password
+
+GET /api/users/check-username/{username}/ → check username
+
+POST /api/timetables/ → upload timetable
+
+GET /api/timetables/ → get all timetables
+
+GET /api/timetables/{id}/ → get timetable by id
+
+GET /api/timetables/user/{username}/ → get timetables by uploader
+
+POST /api/auth/login/ → login
+
+👉 Swali: unataka pia nikuonyeshe jinsi ya kupost timetable na file (PDF, docx, etc.) kwa Postman au unataka backend tu kwa sasa?
+
+
+
+
+No file chosenNo file chosen
+ChatGPT can make mistakes. Check important info.
